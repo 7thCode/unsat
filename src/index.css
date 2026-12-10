@@ -1,0 +1,118 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  background-color: #070a0f;
+  background-image:
+    linear-gradient(to right, rgba(30, 41, 59, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(30, 41, 59, 0.22) 1px, transparent 1px);
+  background-size: 28px 28px;
+  color: #e2e8f0;
+  font-family:
+    ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+/* Native Modal Dialog best practices */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background-color: rgba(2, 6, 23, 0.78);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Native Details Accordion styling & progressive animation */
+details.unsat-panel > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+details.unsat-panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.unsat-panel > summary::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  flex-shrink: 0;
+}
+
+details.unsat-panel[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details.unsat-panel > summary::before {
+    transition: transform 0.2s ease;
+  }
+
+  @keyframes unsat-red-glow {
+    0%,
+    100% {
+      box-shadow:
+        0 0 24px rgba(239, 68, 68, 0.45),
+        inset 0 0 20px rgba(239, 68, 68, 0.22);
+    }
+    50% {
+      box-shadow:
+        0 0 42px rgba(239, 68, 68, 0.78),
+        inset 0 0 32px rgba(239, 68, 68, 0.35);
+    }
+  }
+
+  .unsat-alarm-glow {
+    animation: unsat-red-glow 1.6s ease-in-out infinite;
+  }
+
+  @keyframes needle-jitter {
+    0%,
+    100% {
+      transform: rotate(0deg);
+    }
+    25% {
+      transform: rotate(2.4deg);
+    }
+    50% {
+      transform: rotate(-2.1deg);
+    }
+    75% {
+      transform: rotate(1.6deg);
+    }
+  }
+
+  .polygraph-jitter {
+    animation: needle-jitter 0.22s linear infinite;
+    transform-origin: 140px 132px;
+  }
+
+  .polygraph-needle {
+    transition: transform 0.75s cubic-bezier(0.22, 1.25, 0.36, 1);
+    transform-origin: 140px 132px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unsat-alarm-glow {
+    box-shadow:
+      0 0 28px rgba(239, 68, 68, 0.55),
+      inset 0 0 22px rgba(239, 68, 68, 0.25);
+  }
+
+  .polygraph-needle {
+    transform-origin: 140px 132px;
+  }
+}
