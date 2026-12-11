@@ -30,12 +30,17 @@ jobs:
 
   rust-backend:
     name: Rust & Z3 Core Tests (macOS)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Z3 via Homebrew
-        run: brew install z3
+        run: |
+          brew install z3
+          Z3_PREFIX="$(brew --prefix z3)"
+          echo "Z3_SYS_Z3_HEADER=${Z3_PREFIX}/include/z3.h" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=${Z3_PREFIX}/lib" >> "$GITHUB_ENV"
+          echo "DYLD_LIBRARY_PATH=${Z3_PREFIX}/lib" >> "$GITHUB_ENV"
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -47,16 +52,8 @@ jobs:
 
       - name: Run cargo check
         working-directory: src-tauri
-        env:
-          Z3_SYS_Z3_HEADER: /opt/homebrew/opt/z3/include/z3.h
-          LIBRARY_PATH: /opt/homebrew/opt/z3/lib
-          DYLD_LIBRARY_PATH: /opt/homebrew/opt/z3/lib
         run: cargo check --all-targets
 
       - name: Run cargo test
         working-directory: src-tauri
-        env:
-          Z3_SYS_Z3_HEADER: /opt/homebrew/opt/z3/include/z3.h
-          LIBRARY_PATH: /opt/homebrew/opt/z3/lib
-          DYLD_LIBRARY_PATH: /opt/homebrew/opt/z3/lib
         run: cargo test
