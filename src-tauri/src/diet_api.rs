@@ -12,7 +12,7 @@ use crate::solver::LogicVerifier;
 pub const DIET_API_SPEECH_URL: &str = "https://kokkai.ndl.go.jp/api/speech";
 pub const DEFAULT_MAX_RECORDS: u32 = 20;
 pub const MAX_ALLOWED_RECORDS: u32 = 100;
-pub const DEFAULT_SPEECH_MAX_CHARS: usize = 1200;
+pub const DEFAULT_SPEECH_MAX_CHARS: usize = 900;
 
 /// 国会会議録検索クエリ
 #[derive(Debug, Clone, Serialize, Deserialize)]

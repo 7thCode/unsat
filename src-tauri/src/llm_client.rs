@@ -12,6 +12,8 @@ pub const DEFAULT_LLM_ENDPOINT: &str = "http://localhost:11434/v1/chat/completio
 pub const DEFAULT_LLM_MODEL: &str = "qwen2.5-coder:7b";
 pub const EMBEDDED_LLAMA_PORT: u16 = 11435;
 pub const MAX_JSON_PARSE_RETRIES: usize = 2;
+pub const LLM_REQUEST_TIMEOUT_SECS: u64 = 180;
+pub const MAX_PROMPT_HISTORY_ITEMS: usize = 20;
 
 /// ローカルLLM（Ollama等）から検出されたモデル情報
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -303,7 +305,7 @@ pub async fn extract_logic_ast_with_config(
     history_context: &[AssertionItem],
 ) -> Result<VerificationPayload, String> {
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(90))
+        .timeout(std::time::Duration::from_secs(LLM_REQUEST_TIMEOUT_SECS))
         .build()
         .map_err(|e| format!("HTTPクライアント初期化エラー: {e}"))?;
     let system_prompt = build_system_prompt(history_context);
@@ -350,12 +352,47 @@ pub async fn extract_logic_ast_with_config(
         let client_cloned = client.clone();
 
         async move {
-            let response = client_cloned
-                .post(&endpoint)
-                .json(&req_body)
-                .send()
-                .await
-                .map_err(|e| format!("LLM API への接続に失敗しました ({endpoint}): {e}"))?;
+            let mut last_send_err = None;
+            let mut response_opt = None;
+
+            // 一時的な接続切れ（keep-alive断など）に対して1回だけ再試行
+            for net_attempt in 0..2 {
+                match client_cloned.post(&endpoint).json(&req_body).send().await {
+                    Ok(resp) => {
+                        response_opt = Some(resp);
+                        break;
+                    }
+                    Err(e) => {
+                        let should_retry = net_attempt == 0 && !e.is_timeout();
+                        last_send_err = Some(e);
+                        if should_retry {
+                            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                            continue;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            let response = match response_opt {
+                Some(resp) => resp,
+                None => {
+                    let e = last_send_err.expect("error must be set when response is None");
+                    if e.is_timeout() {
+                        return Err(format!(
+                            "LLM API がタイムアウトしました（{LLM_REQUEST_TIMEOUT_SECS}秒経過 / {endpoint}）。軽量なモデルへの切替または発言件数の調整をお試しください"
+                        ));
+                    } else if e.is_connect() {
+                        return Err(format!(
+                            "LLM API ({endpoint}) に接続できません。Ollama または内蔵 llama-server が起動しているか確認してください"
+                        ));
+                    } else {
+                        return Err(format!(
+                            "LLM API への接続に失敗しました ({endpoint}): {e}"
+                        ));
+                    }
+                }
+            };
 
             let status = response.status();
             if !status.is_success() {
@@ -545,14 +582,15 @@ fn build_user_prompt(text: &str, history_context: &[AssertionItem]) -> String {
         return format!("以下のテキストを VerificationPayload JSON に変換してください:\n\n{text}");
     }
 
-    let history_summary = history_context
+    let start_idx = history_context.len().saturating_sub(MAX_PROMPT_HISTORY_ITEMS);
+    let history_summary = history_context[start_idx..]
         .iter()
         .map(|a| format!("- [{}] {}", a.id, a.text))
         .collect::<Vec<_>>()
         .join("\n");
 
     format!(
-        "## これまでの発言履歴（述語名やエンティティ名の一貫性のために参照）\n\
+        "## これまでの発言履歴（直近最大{MAX_PROMPT_HISTORY_ITEMS}件・述語名やエンティティ名の一貫性のために参照）\n\
          {history_summary}\n\n\
          ## 今回新しく解析するテキスト（この新規テキストに対応するアサーションのみを出力してください）\n\
          {text}"
