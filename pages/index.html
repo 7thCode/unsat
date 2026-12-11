@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>UNSAT ⊥ — 矛盾を、暴く計器盤。 | Z3論理検証デスクトップアプリ</title>
+    <meta
+      name="description"
+      content="言葉を論理式へ。Z3 SMTソルバーとローカルLLMで、SNSポストや会議発言の矛盾・ダブルスタンダード・暗黙の前提をミリ秒で証明するmacOSデスクトップアプリ「UNSAT」。"
+    />
+    <meta property="og:title" content="UNSAT ⊥ — 矛盾を、暴く計器盤。" />
+    <meta
+      property="og:description"
+      content="Z3 SMTソルバー × ローカルLLMで言葉の矛盾（UNSAT Core）をピンポイント特定する論理検証デスクトップアプリ。"
+    />
+    <meta property="og:type" content="website" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="bg-grid" aria-hidden="true"></div>
+    <div class="bg-glow bg-glow-red" aria-hidden="true"></div>
+    <div class="bg-glow bg-glow-cyan" aria-hidden="true"></div>
+
+    <!-- Navigation -->
+    <header class="site-header">
+      <div class="container header-inner">
+        <a href="#" class="brand">
+          <span class="brand-symbol" aria-hidden="true">⊥</span>
+          <span class="brand-name">UNSAT</span>
+          <span class="brand-tag">SMT LOGIC ANALYZER</span>
+        </a>
+        <nav class="header-nav" aria-label="メインナビゲーション">
+          <a href="#features">機能</a>
+          <a href="#how-it-works">仕組み</a>
+          <a href="#download">ダウンロード</a>
+          <a
+            href="https://github.com/7thCode/unsat"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="nav-github"
+            >GitHub ↗</a
+          >
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <!-- Hero Section -->
+      <section class="hero">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <div class="eyebrow">
+              <span class="pulse-dot" aria-hidden="true"></span>
+              <span>RUST + TAURI v2 + Z3 SMT SOLVER + LOCAL LLM</span>
+            </div>
+
+            <h1 class="hero-title">
+              矛盾を、暴く<span class="accent-red">計器盤</span>。
+            </h1>
+
+            <p class="hero-lead">
+              言葉を、一階述語論理へ。<br />
+              SNSの主張、会議の発言、長文メモに潜む<strong>論理破綻・ダブルスタンダード・隠れた前提</strong>を、
+              ローカルLLMと数学ソルバー <strong>Z3</strong> が完全オフラインで証明します。
+            </p>
+
+            <div class="hero-actions">
+              <a
+                id="hero-download-btn"
+                href="#download"
+                class="btn btn-primary"
+              >
+                <span class="btn-icon" aria-hidden="true">⬇</span>
+                <span>macOS版をダウンロード</span>
+                <span id="hero-version-badge" class="btn-badge">v0.1.0</span>
+              </a>
+              <a
+                href="https://github.com/7thCode/unsat"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn btn-secondary"
+              >
+                ソースコードを見る
+              </a>
+            </div>
+
+            <ul class="hero-specs" aria-label="動作特性">
+              <li><strong>100% ローカル処理</strong> — 外部クラウド送信ゼロ</li>
+              <li><strong>Apple Silicon ネイティブ</strong> — 高速 Rust バイナリ</li>
+              <li><strong>Ollama / GGUF 対応</strong> — 既存モデルを自動検出</li>
+            </ul>
+          </div>
+
+          <!-- Interactive Polygraph Demo Panel -->
+          <div
+            id="demo-panel"
+            class="demo-panel is-red"
+            aria-label="UNSAT 計器盤インタラクティブデモ"
+          >
+            <div class="demo-header">
+              <span class="mono-label">LIVE TELEMETRY PREVIEW</span>
+              <span class="mono-label accent-dim">CLICK STATUS TO TEST</span>
+            </div>
+
+            <!-- 4-Stage Status Switcher -->
+            <div class="status-grid" role="tablist" aria-label="判定ステータス切替">
+              <button
+                type="button"
+                role="tab"
+                data-status="Green"
+                aria-selected="false"
+                class="status-pill"
+              >
+                <span class="led led-green"></span>
+                <span>CONSISTENT</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-status="Yellow"
+                aria-selected="false"
+                class="status-pill"
+              >
+                <span class="led led-yellow"></span>
+                <span>AMBIGUOUS</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-status="Orange"
+                aria-selected="false"
+                class="status-pill"
+              >
+                <span class="led led-orange"></span>
+                <span>FORCED</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-status="Red"
+                aria-selected="true"
+                class="status-pill is-active"
+              >
+                <span class="led led-red"></span>
+                <span>UNSAT</span>
+              </button>
+            </div>
+
+            <!-- Analog Polygraph SVG -->
+            <div class="gauge-wrap">
+              <svg
+                viewBox="0 0 280 150"
+                class="gauge-svg"
+                role="img"
+                aria-label="ポリグラフ計器デモ"
+              >
+                <path
+                  d="M 32 132 A 108 108 0 0 1 248 132"
+                  fill="none"
+                  stroke="#1e293b"
+                  stroke-width="12"
+                />
+                <path
+                  d="M 35.7 104 A 108 108 0 0 1 78.1 43.5"
+                  fill="none"
+                  stroke="#16a34a"
+                  stroke-width="8"
+                  opacity="0.7"
+                />
+                <path
+                  d="M 78.1 43.5 A 108 108 0 0 1 149.4 24.4"
+                  fill="none"
+                  stroke="#ca8a04"
+                  stroke-width="8"
+                  opacity="0.7"
+                />
+                <path
+                  d="M 149.4 24.4 A 108 108 0 0 1 212.3 51.7"
+                  fill="none"
+                  stroke="#ea580c"
+                  stroke-width="8"
+                  opacity="0.7"
+                />
+                <path
+                  d="M 212.3 51.7 A 108 108 0 0 1 244.3 104"
+                  fill="none"
+                  stroke="#dc2626"
+                  stroke-width="8"
+                  opacity="0.95"
+                />
+                <text x="48" y="88" fill="#4ade80" font-size="8" font-family="monospace">OK</text>
+                <text x="108" y="54" fill="#facc15" font-size="8" font-family="monospace">AMB</text>
+                <text x="166" y="58" fill="#fb923c" font-size="8" font-family="monospace">IMP</text>
+                <text x="206" y="88" fill="#f87171" font-size="8" font-family="monospace">UNSAT</text>
+
+                <g id="demo-needle" class="demo-needle" style="transform: rotate(64deg)">
+                  <g id="demo-needle-jitter" class="demo-jitter">
+                    <polygon
+                      id="demo-needle-poly"
+                      points="137.5,132 142.5,132 140.8,34 139.2,34"
+                      fill="#ef4444"
+                    />
+                    <line
+                      x1="140"
+                      y1="132"
+                      x2="140"
+                      y2="34"
+                      stroke="#f8fafc"
+                      stroke-width="0.9"
+                      opacity="0.75"
+                    />
+                  </g>
+                </g>
+
+                <circle
+                  id="demo-pivot"
+                  cx="140"
+                  cy="132"
+                  r="9"
+                  fill="#0b1120"
+                  stroke="#ef4444"
+                  stroke-width="2.5"
+                />
+                <circle cx="140" cy="132" r="3" fill="#e2e8f0" />
+              </svg>
+            </div>
+
+            <!-- Live Statement Sample -->
+            <div class="demo-readout">
+              <div class="readout-top">
+                <span id="demo-summary" class="readout-summary">
+                  明示的な発言間で論理矛盾を検出しました
+                </span>
+                <span id="demo-core-badge" class="core-badge">
+                  CORE: S1 &lt;-&gt; S2
+                </span>
+              </div>
+              <div id="demo-statements" class="demo-statements"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Features Section -->
+      <section id="features" class="section">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">CAPABILITIES</span>
+            <h2>感情論ではなく、形式的証明で切り分ける。</h2>
+          </div>
+
+          <div class="feature-grid">
+            <article class="feature-card">
+              <div class="feature-num">01 / UNSAT CORE</div>
+              <h3>矛盾の核をピンポイント抽出</h3>
+              <p>
+                Z3 SMT ソルバーの <code>unsat_core</code> と
+                <code>assert_and_track</code> を活用。長文の中から矛盾の原因となった発言IDの最小セットだけを赤く浮かび上がらせます。
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-num">02 / 4-STAGE POLYGRAPH</div>
+              <h3>「暗黙の前提」と「直接矛盾」を分離</h3>
+              <p>
+                人間の一般常識を勝手に補完しません。明示発言だけの破綻は
+                <strong>RED</strong>、暗黙の前提を置いた時のみ破綻する場合は
+                <strong>ORANGE</strong> として厳密に区別します。
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-num">03 / DOUBLE-STANDARD</div>
+              <h3>履歴累積でダブスタを監視</h3>
+              <p>
+                「履歴累積モード」を ON にすると、過去の発言 AST と述語名をセッション内で再利用。過去の自分の発言との矛盾も逃さず検知します。
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-num">04 / LOCAL FIRST</div>
+              <h3>完全ローカルLLM ＆ リアルタイム音声VAD</h3>
+              <p>
+                Ollama のローカルモデルを自動検出して即座に切替可能。GGUF 向け内蔵
+                <code>llama-server</code> や、<code>cpal</code> によるマイク監視・音声レベルメーターも搭載しています。
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- How it works -->
+      <section id="how-it-works" class="section section-alt">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">PIPELINE</span>
+            <h2>自然言語から Z3 証明までの 3 ステップ</h2>
+          </div>
+
+          <ol class="pipeline-steps">
+            <li>
+              <span class="step-badge">STEP 1</span>
+              <h3>自然言語を入力</h3>
+              <p>Xのポスト・会議メモ・記事の抜粋を貼り付け、またはマイクから音声入力。</p>
+            </li>
+            <li>
+              <span class="step-badge">STEP 2</span>
+              <h3>一階述語論理 AST へ構造化</h3>
+              <p>
+                ローカルLLMが <code>ForAll</code> / <code>Exists</code> /
+                <code>Implies</code> / <code>Not</code> などの論理式 JSON を抽出。
+              </p>
+            </li>
+            <li>
+              <span class="step-badge">STEP 3</span>
+              <h3>Z3 SMT ソルバーで数学検証</h3>
+              <p>
+                充足可能性をミリ秒で判定し、矛盾コア・曖昧な表現・Z3モデルダンプを計器盤に表示。
+              </p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- Download Section -->
+      <section id="download" class="section">
+        <div class="container">
+          <div class="download-box">
+            <div class="download-main">
+              <span class="section-kicker">DOWNLOAD FOR MACOS</span>
+              <h2>UNSAT を今すぐ手元に。</h2>
+              <p class="download-desc">
+                Apple Silicon (M1 / M2 / M3 / M4) 対応のネイティブ macOS アプリケーション。
+                事前に Homebrew で Z3 と Ollama を用意すれば、起動後すぐにローカル検証を始められます。
+              </p>
+
+              <div class="download-cta-row">
+                <a
+                  id="primary-dmg-link"
+                  href="https://github.com/7thCode/unsat/releases"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn-primary btn-lg"
+                >
+                  <span aria-hidden="true">⬇</span>
+                  <span id="primary-dmg-label">UNSAT macOS (.dmg) を取得</span>
+                </a>
+                <a
+                  href="https://github.com/7thCode/unsat/blob/main/docs/ARCHITECTURE.md"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn-secondary btn-lg"
+                >
+                  アーキテクチャ仕様書
+                </a>
+              </div>
+              <p id="release-meta" class="release-meta">
+                最新リリースを GitHub Releases から確認中...
+              </p>
+            </div>
+
+            <div class="download-side">
+              <div class="terminal-card">
+                <div class="terminal-bar">
+                  <span>QUICK BUILD FROM SOURCE</span>
+                  <button type="button" id="copy-cmd-btn" class="copy-btn">
+                    COPY
+                  </button>
+                </div>
+                <pre id="install-cmd"><code>brew install z3
+git clone https://github.com/7thCode/unsat.git
+cd unsat
+npm install
+npm run tauri build</code></pre>
+              </div>
+
+              <div class="req-list">
+                <div><span>OS</span><strong>macOS 12+ (Apple Silicon)</strong></div>
+                <div><span>SMT Engine</span><strong>Z3 (Homebrew)</strong></div>
+                <div><span>Local LLM</span><strong>Ollama / llama.cpp (GGUF)</strong></div>
+                <div><span>License</span><strong>Open Source (GitHub)</strong></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span class="mono-label">UNSAT ⊥ — Z3 SMT LOGICAL VERIFICATION INSTRUMENT</span>
+        <div class="footer-links">
+          <a href="https://github.com/7thCode/unsat" target="_blank" rel="noopener noreferrer">Repository</a>
+          <a href="https://github.com/7thCode/unsat/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/7thCode/unsat/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>
