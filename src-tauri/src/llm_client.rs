@@ -302,7 +302,10 @@ pub async fn extract_logic_ast_with_config(
     text: &str,
     history_context: &[AssertionItem],
 ) -> Result<VerificationPayload, String> {
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(90))
+        .build()
+        .map_err(|e| format!("HTTPクライアント初期化エラー: {e}"))?;
     let system_prompt = build_system_prompt(history_context);
     let user_prompt = build_user_prompt(text, history_context);
 

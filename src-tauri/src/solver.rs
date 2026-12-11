@@ -160,6 +160,7 @@ impl LogicVerifier {
 
         let mut params = Params::new(&ctx);
         params.set_bool("unsat_core", true);
+        params.set_u32("timeout", 10_000);
         solver.set_params(&params);
 
         let entity_sort = Sort::uninterpreted(&ctx, Symbol::String("Entity".to_string()));

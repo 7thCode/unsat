@@ -1,18 +1,27 @@
 pub mod audio_pipeline;
+pub mod diet_api;
 pub mod llm_client;
 pub mod schema;
 pub mod solver;
 
-use std::collections::HashSet;
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use audio_pipeline::AudioMonitorController;
+use diet_api::{
+    aggregate_diet_stats, normalize_diet_speech, search_diet_speeches as fetch_diet_speeches,
+    BatchVerificationContext, DietAnalysisProgressEvent, DietAnalysisSummary, DietSearchQuery,
+    DietSearchResponse, DietSpeech, DietSpeechAnalysisResult, StatusCounts,
+    DEFAULT_SPEECH_MAX_CHARS,
+};
 use llm_client::{
     extract_logic_ast_with_config, list_ollama_models, pick_best_default_model,
     EmbeddedLlamaManager, EmbeddedLlmStatus, LlmConfig, LocalModelInfo, DEFAULT_LLM_ENDPOINT,
 };
 use schema::{AssertionItem, PredicateDecl, VerificationPayload, VerificationReport};
 use solver::LogicVerifier;
+use tauri::Emitter;
 
 /// アプリケーション全体で共有するセッション状態
 #[derive(Default)]
@@ -24,6 +33,7 @@ pub struct AppState {
     pub llm_config: Mutex<LlmConfig>,
     pub embedded_llm: EmbeddedLlamaManager,
     pub audio_monitor: AudioMonitorController,
+    pub diet_cancel_flag: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -316,6 +326,127 @@ fn stop_audio_monitoring(
     Ok(())
 }
 
+#[tauri::command]
+async fn search_diet_speeches(query: DietSearchQuery) -> Result<DietSearchResponse, String> {
+    fetch_diet_speeches(&query).await
+}
+
+#[tauri::command]
+fn cancel_diet_analysis(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.diet_cancel_flag.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
+async fn analyze_diet_speeches(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    speeches: Vec<DietSpeech>,
+    strict_mode: bool,
+    accumulate_history: bool,
+    group_by_thread: bool,
+) -> Result<DietAnalysisSummary, String> {
+    if speeches.is_empty() {
+        return Err("検証対象の発言が選択されていません".to_string());
+    }
+
+    state.diet_cancel_flag.store(false, Ordering::SeqCst);
+
+    let config = {
+        let guard = state
+            .llm_config
+            .lock()
+            .map_err(|_| "LLM設定のロック取得に失敗しました".to_string())?;
+        guard.clone()
+    };
+
+    // 時系列順（日付 → 発言順）にソートして累積検証が自然になるようにする
+    let mut ordered = speeches;
+    ordered.sort_by(|a, b| {
+        a.date
+            .cmp(&b.date)
+            .then_with(|| a.issue_id.cmp(&b.issue_id))
+            .then_with(|| a.speech_order.cmp(&b.speech_order))
+    });
+
+    let total_requested = ordered.len();
+    let mut thread_contexts: HashMap<String, BatchVerificationContext> = HashMap::new();
+    let mut global_context = BatchVerificationContext::default();
+    let mut results = Vec::with_capacity(total_requested);
+    let mut running_counts = StatusCounts::default();
+    let mut cancelled = false;
+
+    for speech in ordered {
+        if state.diet_cancel_flag.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
+
+        let ctx = if group_by_thread {
+            thread_contexts
+                .entry(speech.issue_id.clone())
+                .or_default()
+        } else {
+            &mut global_context
+        };
+
+        let history_snapshot = if accumulate_history {
+            ctx.assertions.clone()
+        } else {
+            Vec::new()
+        };
+
+        let prompt_text = normalize_diet_speech(&speech, DEFAULT_SPEECH_MAX_CHARS);
+
+        let item_result =
+            match extract_logic_ast_with_config(&config, &prompt_text, &history_snapshot).await {
+                Ok(payload) => match ctx.verify_next(payload, strict_mode, accumulate_history) {
+                    Ok((report, extracted_assertions)) => {
+                        running_counts.record(report.status);
+                        DietSpeechAnalysisResult {
+                            speech,
+                            report: Some(report),
+                            assertions: extracted_assertions,
+                            error: None,
+                        }
+                    }
+                    Err(err) => {
+                        running_counts.errors += 1;
+                        DietSpeechAnalysisResult {
+                            speech,
+                            report: None,
+                            assertions: Vec::new(),
+                            error: Some(err),
+                        }
+                    }
+                },
+                Err(err) => {
+                    running_counts.errors += 1;
+                    DietSpeechAnalysisResult {
+                        speech,
+                        report: None,
+                        assertions: Vec::new(),
+                        error: Some(err),
+                    }
+                }
+            };
+
+        results.push(item_result.clone());
+
+        let _ = app.emit(
+            "diet-analysis-progress",
+            DietAnalysisProgressEvent {
+                completed: results.len(),
+                total: total_requested,
+                latest_result: item_result,
+                counts: running_counts.clone(),
+            },
+        );
+    }
+
+    Ok(aggregate_diet_stats(total_requested, cancelled, results))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -333,7 +464,10 @@ pub fn run() {
             get_embedded_llm_status,
             get_assertions,
             start_audio_monitoring,
-            stop_audio_monitoring
+            stop_audio_monitoring,
+            search_diet_speeches,
+            analyze_diet_speeches,
+            cancel_diet_analysis
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

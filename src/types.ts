@@ -67,3 +67,92 @@ export interface StatementVerifiedEvent {
   report: VerificationReport;
   assertions: AssertionItem[];
 }
+
+export interface DietSearchQuery {
+  any: string;
+  speaker: string;
+  nameOfHouse: string;
+  nameOfMeeting: string;
+  from: string;
+  until: string;
+  maximumRecords?: number;
+  startRecord?: number;
+}
+
+export interface DietSpeech {
+  speechId: string;
+  issueId: string;
+  session: number | null;
+  nameOfHouse: string;
+  nameOfMeeting: string;
+  issue: string;
+  date: string;
+  speechOrder: number;
+  speaker: string;
+  speakerGroup: string | null;
+  speakerPosition: string | null;
+  speech: string;
+  speechUrl: string;
+  meetingUrl: string;
+}
+
+export interface DietSearchResponse {
+  totalRecords: number;
+  returnedRecords: number;
+  startRecord: number;
+  nextRecordPosition: number | null;
+  speeches: DietSpeech[];
+}
+
+export interface StatusCounts {
+  green: number;
+  yellow: number;
+  orange: number;
+  red: number;
+  errors: number;
+}
+
+export interface SpeakerStats {
+  speaker: string;
+  speakerGroup: string | null;
+  total: number;
+  counts: StatusCounts;
+  conflictCount: number;
+  ambiguityCount: number;
+}
+
+export interface MeetingStats {
+  issueId: string;
+  date: string;
+  nameOfHouse: string;
+  nameOfMeeting: string;
+  issue: string;
+  meetingUrl: string;
+  total: number;
+  counts: StatusCounts;
+  conflictCount: number;
+}
+
+export interface DietSpeechAnalysisResult {
+  speech: DietSpeech;
+  report: VerificationReport | null;
+  assertions: AssertionItem[];
+  error: string | null;
+}
+
+export interface DietAnalysisSummary {
+  totalRequested: number;
+  totalAnalyzed: number;
+  cancelled: boolean;
+  counts: StatusCounts;
+  speakerStats: SpeakerStats[];
+  meetingStats: MeetingStats[];
+  results: DietSpeechAnalysisResult[];
+}
+
+export interface DietAnalysisProgressEvent {
+  completed: number;
+  total: number;
+  latestResult: DietSpeechAnalysisResult;
+  counts: StatusCounts;
+}

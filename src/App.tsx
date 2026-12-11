@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
+import { DietAnalyzerPanel } from "./components/DietAnalyzerPanel";
 import { PolygraphGauge } from "./components/PolygraphGauge";
 import { SettingsDialog } from "./components/SettingsDialog";
 import type {
@@ -58,6 +59,7 @@ const SAMPLE_STATEMENTS = [
 ];
 
 function App() {
+  const [activeTab, setActiveTab] = useState<"live" | "diet">("live");
   const [inputText, setInputText] = useState("");
   const [strictMode, setStrictMode] = useState(true);
   const [accumulateHistory, setAccumulateHistory] = useState(false);
@@ -335,6 +337,43 @@ function App() {
           </div>
         </header>
 
+        {/* モード切替タブ */}
+        <nav
+          aria-label="モード切替"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/80 p-1.5"
+        >
+          <button
+            type="button"
+            onClick={() => setActiveTab("live")}
+            className={`rounded-md px-3.5 py-1.5 font-mono text-xs font-bold tracking-wider transition ${
+              activeTab === "live"
+                ? "border border-cyan-500/60 bg-cyan-500/20 text-cyan-100"
+                : "border border-transparent text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            ⚡ ライブ検証 (POLYGRAPH)
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("diet")}
+            className={`rounded-md px-3.5 py-1.5 font-mono text-xs font-bold tracking-wider transition ${
+              activeTab === "diet"
+                ? "border border-cyan-500/60 bg-cyan-500/20 text-cyan-100"
+                : "border border-transparent text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            🏛 国会会議録統計 (DIET ARCHIVE)
+          </button>
+        </nav>
+
+        <div className={activeTab === "diet" ? "block" : "hidden"}>
+          <DietAnalyzerPanel
+            strictMode={strictMode}
+            onChangeStrictMode={setStrictMode}
+          />
+        </div>
+
+        <div className={activeTab === "live" ? "flex flex-col gap-4" : "hidden"}>
         {/* 1. メイン計器パネル（上部） */}
         <section
           aria-label="メイン計器パネル"
@@ -702,6 +741,7 @@ function App() {
             </div>
           </div>
         </section>
+        </div>
       </div>
 
       <SettingsDialog
