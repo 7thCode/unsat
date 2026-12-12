@@ -19,7 +19,7 @@ use llm_client::{
     extract_logic_ast_with_config, list_ollama_models, pick_best_default_model,
     EmbeddedLlamaManager, EmbeddedLlmStatus, LlmConfig, LocalModelInfo, DEFAULT_LLM_ENDPOINT,
 };
-use schema::{AssertionItem, PredicateDecl, VerificationPayload, VerificationReport};
+use schema::{AssertionItem, PredicateDecl, SpeechAct, VerificationPayload, VerificationReport};
 use solver::LogicVerifier;
 use tauri::Emitter;
 
@@ -118,6 +118,7 @@ impl AppState {
             predicates: merged_predicates.clone(),
             assertions: merged_assertions,
             ambiguities: merged_ambiguities.clone(),
+            ..Default::default()
         };
 
         let report = LogicVerifier::verify(&merged_payload, strict_mode)?;
@@ -400,13 +401,25 @@ async fn analyze_diet_speeches(
 
         let item_result =
             match extract_logic_ast_with_config(&config, &prompt_text, &history_snapshot).await {
-                Ok(payload) => match ctx.verify_next(payload, strict_mode, accumulate_history) {
-                    Ok((report, extracted_assertions)) => {
-                        running_counts.record(report.status);
+                Ok(payload) => match ctx.verify_next(
+                    payload,
+                    &speech.speech,
+                    strict_mode,
+                    accumulate_history,
+                ) {
+                    Ok(outcome) => {
+                        if outcome.not_applicable {
+                            running_counts.not_applicable += 1;
+                        } else {
+                            running_counts.record(outcome.report.status);
+                        }
                         DietSpeechAnalysisResult {
                             speech,
-                            report: Some(report),
-                            assertions: extracted_assertions,
+                            speech_act: outcome.speech_act,
+                            report: Some(outcome.report),
+                            assertions: outcome.extracted_assertions,
+                            structured_ambiguities: outcome.structured_ambiguities,
+                            not_applicable: outcome.not_applicable,
                             error: None,
                         }
                     }
@@ -414,8 +427,11 @@ async fn analyze_diet_speeches(
                         running_counts.errors += 1;
                         DietSpeechAnalysisResult {
                             speech,
+                            speech_act: SpeechAct::Claim,
                             report: None,
                             assertions: Vec::new(),
+                            structured_ambiguities: Vec::new(),
+                            not_applicable: false,
                             error: Some(err),
                         }
                     }
@@ -424,8 +440,11 @@ async fn analyze_diet_speeches(
                     running_counts.errors += 1;
                     DietSpeechAnalysisResult {
                         speech,
+                        speech_act: SpeechAct::Claim,
                         report: None,
                         assertions: Vec::new(),
+                        structured_ambiguities: Vec::new(),
+                        not_applicable: false,
                         error: Some(err),
                     }
                 }
@@ -519,6 +538,7 @@ mod tests {
                 },
             }],
             ambiguities: vec![],
+            ..Default::default()
         };
 
         let first_report = state
@@ -543,6 +563,7 @@ mod tests {
                 },
             }],
             ambiguities: vec![],
+            ..Default::default()
         };
 
         let second_report = state

@@ -12,12 +12,21 @@ import type {
   DietSpeech,
   DietSpeechAnalysisResult,
   PolygraphStatus,
+  SpeechAct,
   StatusCounts,
 } from "../types";
+
+const SPEECH_ACT_BADGE: Record<SpeechAct, string> = {
+  Claim: "主張",
+  Question: "質問",
+  ClarificationRequest: "明確化要求",
+  Procedural: "儀礼・進行",
+};
 
 interface DietAnalyzerPanelProps {
   strictMode: boolean;
   onChangeStrictMode: (next: boolean) => void;
+  llmModel: string;
 }
 
 type HistoryMode = "thread" | "cross_meeting" | "single";
@@ -92,7 +101,7 @@ function StatusDistributionBar({
   return (
     <div
       className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-800"
-      title={`CONSISTENT:${counts.green} / AMBIGUOUS:${counts.yellow} / FORCED:${counts.orange} / UNSAT:${counts.red}`}
+      title={`CONSISTENT:${counts.green} / AMBIGUOUS:${counts.yellow} / FORCED:${counts.orange} / UNSAT:${counts.red} / 対象外:${counts.notApplicable}`}
     >
       {counts.green > 0 && (
         <div className="bg-emerald-400" style={{ width: pct(counts.green) }} />
@@ -106,6 +115,12 @@ function StatusDistributionBar({
       {counts.red > 0 && (
         <div className="bg-red-500" style={{ width: pct(counts.red) }} />
       )}
+      {counts.notApplicable > 0 && (
+        <div
+          className="bg-slate-600"
+          style={{ width: pct(counts.notApplicable) }}
+        />
+      )}
       {counts.errors > 0 && (
         <div className="bg-slate-500" style={{ width: pct(counts.errors) }} />
       )}
@@ -116,6 +131,7 @@ function StatusDistributionBar({
 export function DietAnalyzerPanel({
   strictMode,
   onChangeStrictMode,
+  llmModel,
 }: DietAnalyzerPanelProps) {
   const [query, setQuery] = useState<DietSearchQuery>({
     any: "",
@@ -145,9 +161,9 @@ export function DietAnalyzerPanel({
   const [liveResults, setLiveResults] = useState<DietSpeechAnalysisResult[]>([]);
   const [summary, setSummary] = useState<DietAnalysisSummary | null>(null);
   const [statsTab, setStatsTab] = useState<StatsTab>("speaker");
-  const [statusFilter, setStatusFilter] = useState<PolygraphStatus | "ALL">(
-    "ALL",
-  );
+  const [statusFilter, setStatusFilter] = useState<
+    PolygraphStatus | "ALL" | "NA"
+  >("ALL");
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -196,7 +212,10 @@ export function DietAnalyzerPanel({
   const displayedResults = useMemo(() => {
     const base = summary ? summary.results : liveResults;
     if (statusFilter === "ALL") return base;
-    return base.filter((r) => r.report?.status === statusFilter);
+    if (statusFilter === "NA") return base.filter((r) => r.notApplicable);
+    return base.filter(
+      (r) => !r.notApplicable && r.report?.status === statusFilter,
+    );
   }, [summary, liveResults, statusFilter]);
 
   const activeCounts: StatusCounts = summary?.counts ??
@@ -205,11 +224,17 @@ export function DietAnalyzerPanel({
       yellow: 0,
       orange: 0,
       red: 0,
+      notApplicable: 0,
       errors: 0,
     };
 
   const activeTotal =
     summary?.totalAnalyzed ?? progress?.completed ?? liveResults.length;
+  const activeEvaluable =
+    activeCounts.green +
+    activeCounts.yellow +
+    activeCounts.orange +
+    activeCounts.red;
 
   const markdownReport = useMemo(() => {
     if (!summary) return "";
@@ -218,8 +243,9 @@ export function DietAnalyzerPanel({
       summary,
       historyModeLabel: HISTORY_MODE_LABELS[historyMode],
       strictMode,
+      llmModel,
     });
-  }, [query, summary, historyMode, strictMode]);
+  }, [query, summary, historyMode, strictMode, llmModel]);
 
   const runSearch = async (override?: DietSearchQuery) => {
     const targetQuery = override ?? query;
@@ -288,7 +314,14 @@ export function DietAnalyzerPanel({
     setProgress({
       completed: 0,
       total: selectedSpeeches.length,
-      counts: { green: 0, yellow: 0, orange: 0, red: 0, errors: 0 },
+      counts: {
+        green: 0,
+        yellow: 0,
+        orange: 0,
+        red: 0,
+        notApplicable: 0,
+        errors: 0,
+      },
     });
 
     try {
@@ -808,6 +841,17 @@ export function DietAnalyzerPanel({
                 >
                   CONSISTENT ({activeCounts.green})
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter("NA")}
+                  className={`rounded border px-2 py-0.5 ${
+                    statusFilter === "NA"
+                      ? "border-slate-400/70 bg-slate-700/40 text-slate-100"
+                      : "border-slate-700 bg-slate-950 text-slate-400"
+                  }`}
+                >
+                  対象外 ({activeCounts.notApplicable})
+                </button>
               </div>
             </div>
 
@@ -821,7 +865,7 @@ export function DietAnalyzerPanel({
                     {activeCounts.green}
                   </span>
                   <span className="text-xs text-emerald-400">
-                    {formatRate(activeCounts.green, activeTotal)}
+                    {formatRate(activeCounts.green, activeEvaluable)}
                   </span>
                 </div>
               </div>
@@ -834,7 +878,7 @@ export function DietAnalyzerPanel({
                     {activeCounts.yellow}
                   </span>
                   <span className="text-xs text-amber-400">
-                    {formatRate(activeCounts.yellow, activeTotal)}
+                    {formatRate(activeCounts.yellow, activeEvaluable)}
                   </span>
                 </div>
               </div>
@@ -847,7 +891,7 @@ export function DietAnalyzerPanel({
                     {activeCounts.orange}
                   </span>
                   <span className="text-xs text-orange-400">
-                    {formatRate(activeCounts.orange, activeTotal)}
+                    {formatRate(activeCounts.orange, activeEvaluable)}
                   </span>
                 </div>
               </div>
@@ -860,7 +904,7 @@ export function DietAnalyzerPanel({
                     {activeCounts.red}
                   </span>
                   <span className="text-xs text-red-400">
-                    {formatRate(activeCounts.red, activeTotal)}
+                    {formatRate(activeCounts.red, activeEvaluable)}
                   </span>
                 </div>
               </div>
@@ -951,6 +995,9 @@ export function DietAnalyzerPanel({
                           <th className="py-2 pr-3 text-right text-red-300">
                             矛盾検出
                           </th>
+                          <th className="py-2 pr-3 text-right text-amber-300">
+                            ユニーク曖昧
+                          </th>
                           <th className="py-2 text-right">原文</th>
                         </tr>
                       </thead>
@@ -972,6 +1019,9 @@ export function DietAnalyzerPanel({
                             </td>
                             <td className="py-2 pr-3 text-right font-bold text-red-300">
                               {mt.conflictCount}
+                            </td>
+                            <td className="py-2 pr-3 text-right text-amber-300">
+                              {mt.uniqueAmbiguities.length}
                             </td>
                             <td className="py-2 text-right">
                               {mt.meetingUrl && (
@@ -1000,20 +1050,26 @@ export function DietAnalyzerPanel({
             </h3>
             <div className="max-h-[30rem] space-y-2.5 overflow-y-auto pr-1">
               {displayedResults.map((item) => {
-                const st = item.report?.status;
+                const st = item.notApplicable ? null : item.report?.status;
                 const style = st ? STATUS_BADGE[st] : null;
                 return (
                   <article
                     key={item.speech.speechId}
                     className={`rounded-lg border p-3 ${
-                      style
-                        ? style.borderClass
-                        : "border-slate-800 bg-slate-950/75"
+                      item.notApplicable
+                        ? "border-slate-800/80 bg-slate-950/45 opacity-80"
+                        : style
+                          ? style.borderClass
+                          : "border-slate-800 bg-slate-950/75"
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        {style ? (
+                        {item.notApplicable ? (
+                          <span className="rounded border border-slate-600/70 bg-slate-800/80 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-300">
+                            対象外 (N/A)
+                          </span>
+                        ) : style ? (
                           <span
                             className={`rounded border px-2 py-0.5 font-mono text-[10px] font-bold ${style.badgeClass}`}
                           >
@@ -1024,6 +1080,9 @@ export function DietAnalyzerPanel({
                             ERROR
                           </span>
                         )}
+                        <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                          {SPEECH_ACT_BADGE[item.speechAct ?? "Claim"] ?? "主張"}
+                        </span>
                         <span className="font-mono text-xs font-bold text-slate-100">
                           {item.speech.speaker}
                         </span>

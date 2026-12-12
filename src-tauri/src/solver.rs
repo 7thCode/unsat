@@ -483,6 +483,7 @@ mod tests {
                 },
             ],
             ambiguities: vec![],
+            ..Default::default()
         };
 
         let report = LogicVerifier::verify(&payload, true).expect("verify should succeed");
@@ -503,6 +504,7 @@ mod tests {
                 is_implicit_assumption: false,
             }],
             ambiguities: vec!["「だいたい」の範囲が不明確".to_string()],
+            ..Default::default()
         };
 
         let report = LogicVerifier::verify(&payload, true).expect("verify should succeed");
@@ -551,6 +553,7 @@ mod tests {
                 },
             ],
             ambiguities: vec![],
+            ..Default::default()
         };
 
         let report = LogicVerifier::verify(&payload, false).expect("verify should succeed");
@@ -605,6 +608,7 @@ mod tests {
                 },
             ],
             ambiguities: vec![],
+            ..Default::default()
         };
 
         // 暗黙の前提を無効化 -> Green
@@ -673,6 +677,7 @@ mod tests {
                 is_implicit_assumption: false,
             }],
             ambiguities: vec![],
+            ..Default::default()
         };
 
         let report = LogicVerifier::verify(&payload, true)

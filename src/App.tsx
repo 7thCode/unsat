@@ -370,6 +370,7 @@ function App() {
           <DietAnalyzerPanel
             strictMode={strictMode}
             onChangeStrictMode={setStrictMode}
+            llmModel={llmConfig.model}
           />
         </div>
 

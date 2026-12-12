@@ -109,7 +109,51 @@ export interface StatusCounts {
   yellow: number;
   orange: number;
   red: number;
+  notApplicable: number;
   errors: number;
+}
+
+export type SpeechAct =
+  | "Claim"
+  | "Question"
+  | "ClarificationRequest"
+  | "Procedural";
+
+export type AmbiguityCategory =
+  | "LEXICAL"
+  | "SCOPE"
+  | "QUANTITATIVE"
+  | "REFERENTIAL"
+  | "EPISTEMIC"
+  | "OTHER";
+
+export type AmbiguityRole =
+  | "INTRODUCED"
+  | "REFERENCED"
+  | "CHALLENGED"
+  | "EXPLAINED"
+  | "RESOLVED";
+
+export interface StructuredAmbiguity {
+  term: string;
+  category: AmbiguityCategory;
+  role: AmbiguityRole;
+  description: string;
+  evidence: string;
+}
+
+export interface MeetingAmbiguity {
+  id: string;
+  term: string;
+  category: AmbiguityCategory;
+  text: string;
+  firstObservedAt: number;
+  introducedBy: string[];
+  challengedBy: string[];
+  explainedBy: string[];
+  resolvedBy: string[];
+  references: number[];
+  status: "UNRESOLVED" | "RESOLVED" | string;
 }
 
 export interface SpeakerStats {
@@ -119,6 +163,7 @@ export interface SpeakerStats {
   counts: StatusCounts;
   conflictCount: number;
   ambiguityCount: number;
+  challengedCount: number;
 }
 
 export interface MeetingStats {
@@ -131,12 +176,16 @@ export interface MeetingStats {
   total: number;
   counts: StatusCounts;
   conflictCount: number;
+  uniqueAmbiguities: MeetingAmbiguity[];
 }
 
 export interface DietSpeechAnalysisResult {
   speech: DietSpeech;
+  speechAct: SpeechAct;
   report: VerificationReport | null;
   assertions: AssertionItem[];
+  structuredAmbiguities: StructuredAmbiguity[];
+  notApplicable: boolean;
   error: string | null;
 }
 

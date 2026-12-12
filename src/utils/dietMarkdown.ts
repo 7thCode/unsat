@@ -1,11 +1,28 @@
 import type {
+  AmbiguityRole,
   DietAnalysisSummary,
   DietSearchQuery,
   DietSpeechAnalysisResult,
   MeetingStats,
   PolygraphStatus,
+  SpeechAct,
   StatusCounts,
 } from "../types";
+
+const SPEECH_ACT_LABEL: Record<SpeechAct, string> = {
+  Claim: "主張",
+  Question: "質問",
+  ClarificationRequest: "明確化要求",
+  Procedural: "儀礼・進行",
+};
+
+const AMBIGUITY_ROLE_LABEL: Record<AmbiguityRole, string> = {
+  INTRODUCED: "導入",
+  REFERENCED: "参照",
+  CHALLENGED: "指摘・追及",
+  EXPLAINED: "複数解釈を説明",
+  RESOLVED: "解消",
+};
 
 interface ReliabilityMeta {
   statusLabel: string;
@@ -110,14 +127,12 @@ function summarizeMeetingOutcome(
   meeting: MeetingStats,
   items: DietSpeechAnalysisResult[],
 ): MeetingOutcomeSummary {
-  const redItems = items.filter((i) => i.report?.status === "Red");
-  const orangeItems = items.filter((i) => i.report?.status === "Orange");
-  const yellowItems = items.filter((i) => i.report?.status === "Yellow");
-  const greenItems = items.filter((i) => i.report?.status === "Green");
-  const totalAmbiguities = items.reduce(
-    (acc, i) => acc + (i.report?.ambiguities.length ?? 0),
-    0,
-  );
+  const evaluableItems = items.filter((i) => !i.notApplicable && !i.error && i.report);
+  const redItems = evaluableItems.filter((i) => i.report?.status === "Red");
+  const orangeItems = evaluableItems.filter((i) => i.report?.status === "Orange");
+  const yellowItems = evaluableItems.filter((i) => i.report?.status === "Yellow");
+  const greenItems = evaluableItems.filter((i) => i.report?.status === "Green");
+  const uniqueAmbCount = meeting.uniqueAmbiguities.length;
 
   if (redItems.length > 0) {
     const speakers = formatSpeakerList(uniqueSpeakers(redItems));
@@ -146,15 +161,15 @@ function summarizeMeetingOutcome(
 
   if (yellowItems.length > 0) {
     const speakers = formatSpeakerList(uniqueSpeakers(yellowItems));
-    const sampleAmbs = yellowItems
-      .flatMap((i) => i.report?.ambiguities ?? [])
-      .slice(0, 3);
+    const sampleAmbs = meeting.uniqueAmbiguities
+      .slice(0, 3)
+      .map((a) => `${a.id}:${a.text}`);
     const ambHint =
       sampleAmbs.length > 0 ? `（例: ${sampleAmbs.join(" / ")}）` : "";
     return {
       headline: "曖昧さを残し終了（AMBIGUOUS）",
-      keyFactor: `${speakers}の信頼性「中」発言（曖昧表現 ${totalAmbiguities}件）`,
-      narrative: `明確な論理矛盾は検出されなかったが、${speakers}の発言に計 ${totalAmbiguities} 件の曖昧・主観的表現が残り${ambHint}、定義や根拠の厳密さに余地を残す結果となった。`,
+      keyFactor: `${speakers}の曖昧発言（ユニーク曖昧事項 ${uniqueAmbCount}件）`,
+      narrative: `明確な論理矛盾は検出されなかったが、${speakers}の発言により計 ${uniqueAmbCount} 件のユニークな曖昧・未定義事項が残り${ambHint}、定義や根拠の厳密さに余地を残す結果となった。`,
     };
   }
 
@@ -162,8 +177,16 @@ function summarizeMeetingOutcome(
     const speakers = formatSpeakerList(uniqueSpeakers(greenItems));
     return {
       headline: "論理的に整合（CONSISTENT）",
-      keyFactor: `${speakers}の信頼性「高」発言（全${greenItems.length}件）`,
-      narrative: `${speakers}による全 ${greenItems.length} 件の発言において矛盾・曖昧さともに検出されず、論理的に一貫した結果となった。`,
+      keyFactor: `${speakers}の信頼性「高」発言（有効 ${greenItems.length}件）`,
+      narrative: `${speakers}による有効検証対象 ${greenItems.length} 件の発言において矛盾・曖昧さともに検出されず、論理的に一貫した結果となった。`,
+    };
+  }
+
+  if (meeting.counts.notApplicable > 0 && meeting.counts.errors === 0) {
+    return {
+      headline: "検証対象外のみ（実質的主張なし）",
+      keyFactor: `儀礼的・進行発言 ${meeting.counts.notApplicable}件`,
+      narrative: `対象発言（${meeting.total}件）はいずれも挨拶・議事進行等で実質的な論理主張が抽出されなかったため、評価対象外となった。`,
     };
   }
 
@@ -174,13 +197,18 @@ function summarizeMeetingOutcome(
   };
 }
 
+export const APP_VERSION = "0.1.0";
+export const PIPELINE_SCHEMA_VERSION = "v3-grounded-structured";
+export const REPORT_VERSION = "v3";
+
 export function buildDietMarkdownReport(options: {
   query: DietSearchQuery;
   summary: DietAnalysisSummary;
   historyModeLabel: string;
   strictMode: boolean;
+  llmModel?: string;
 }): string {
-  const { query, summary, historyModeLabel, strictMode } = options;
+  const { query, summary, historyModeLabel, strictMode, llmModel } = options;
   const total = summary.totalAnalyzed;
   const { counts } = summary;
   const lines: string[] = [];
@@ -204,15 +232,24 @@ export function buildDietMarkdownReport(options: {
   }
 
   const overallScore = calcReliabilityScore(counts);
+  const evaluableTotal =
+    counts.green + counts.yellow + counts.orange + counts.red;
+
+  const buildMode = (import.meta as { env?: { DEV?: boolean } }).env?.DEV
+    ? "dev"
+    : "release";
 
   lines.push("# UNSAT 国会会議録 信頼性・結果レポート");
   lines.push("");
   lines.push(`- **生成日時**: ${generatedAt}`);
   lines.push(
+    `- **実行環境**: UNSAT v${APP_VERSION} (${buildMode}) / Pipeline: \`${PIPELINE_SCHEMA_VERSION}\` / Report: \`${REPORT_VERSION}\` / Model: \`${llmModel || "unknown"}\``,
+  );
+  lines.push(
     `- **検証モード**: ${historyModeLabel} / 厳格度: ${strictMode ? "ON" : "OFF"}`,
   );
   lines.push(
-    `- **対象規模**: ${summary.meetingStats.length} 会議 / ${summary.speakerStats.length} 名 / ${summary.totalAnalyzed} 発言（総合信頼性: **${scoreToGrade(overallScore)}**）${summary.cancelled ? " ※途中中断" : ""}`,
+    `- **対象規模**: ${summary.meetingStats.length} 会議 / ${summary.speakerStats.length} 名 / ${summary.totalAnalyzed} 発言（有効検証 ${evaluableTotal} 件・検証対象外 ${counts.notApplicable} 件 / 総合信頼性: **${scoreToGrade(overallScore)}**）${summary.cancelled ? " ※途中中断" : ""}`,
   );
 
   const conds: string[] = [];
@@ -273,11 +310,20 @@ export function buildDietMarkdownReport(options: {
     for (const item of items) {
       const entry = perSpeaker.get(item.speech.speaker) ?? {
         group: item.speech.speakerPosition ?? item.speech.speakerGroup,
-        counts: { green: 0, yellow: 0, orange: 0, red: 0, errors: 0 },
+        counts: {
+          green: 0,
+          yellow: 0,
+          orange: 0,
+          red: 0,
+          notApplicable: 0,
+          errors: 0,
+        },
         total: 0,
       };
       entry.total += 1;
-      if (item.report) {
+      if (item.notApplicable) {
+        entry.counts.notApplicable += 1;
+      } else if (item.report) {
         if (item.report.status === "Green") entry.counts.green += 1;
         else if (item.report.status === "Yellow") entry.counts.yellow += 1;
         else if (item.report.status === "Orange") entry.counts.orange += 1;
@@ -291,30 +337,74 @@ export function buildDietMarkdownReport(options: {
     lines.push("");
     lines.push("#### 発言者別の信頼性内訳");
     lines.push("");
-    lines.push("| 発言者 | 役職・会派 | 発言数 | 信頼性スコア | 高(G) | 中(Y) | 要注意(O) | 低(R) |");
-    lines.push("| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |");
+    lines.push("| 発言者 | 役職・会派 | 発言数 | 信頼性スコア | 高(G) | 中(Y) | 要注意(O) | 低(R) | 対象外 |");
+    lines.push("| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |");
     for (const [spName, st] of perSpeaker.entries()) {
       lines.push(
-        `| ${escapeCell(spName)} | ${escapeCell(st.group ?? "-")} | ${st.total} | ${scoreToGrade(calcReliabilityScore(st.counts))} | ${st.counts.green} | ${st.counts.yellow} | ${st.counts.orange} | ${st.counts.red} |`,
+        `| ${escapeCell(spName)} | ${escapeCell(st.group ?? "-")} | ${st.total} | ${scoreToGrade(calcReliabilityScore(st.counts))} | ${st.counts.green} | ${st.counts.yellow} | ${st.counts.orange} | ${st.counts.red} | ${st.counts.notApplicable} |`,
       );
     }
 
+    if (mt.uniqueAmbiguities.length > 0) {
+      lines.push("");
+      lines.push(
+        `#### 会議内の意味的ユニーク曖昧事項 (${mt.uniqueAmbiguities.length} 件)`,
+      );
+      lines.push("");
+      lines.push(
+        "| ID | 対象用語 | 種別 | 内容 | 状態 | 初出 | 導入者 | 指摘者(CHALLENGED) | 言及発言 |",
+      );
+      lines.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+      for (const amb of mt.uniqueAmbiguities) {
+        const introduced =
+          amb.introducedBy.length > 0 ? amb.introducedBy.join("・") : "-";
+        const challenged =
+          amb.challengedBy.length > 0 ? amb.challengedBy.join("・") : "-";
+        const refs = amb.references.map((n) => `#${n}`).join(", ");
+        lines.push(
+          `| \`${amb.id}\` | ${escapeCell(amb.term)} | ${amb.category} | ${escapeCell(amb.text)} | ${amb.status} | #${amb.firstObservedAt} | ${escapeCell(introduced)} | ${escapeCell(challenged)} | ${refs} |`,
+        );
+      }
+
+      const unresolved = mt.uniqueAmbiguities.filter(
+        (a) => a.status !== "RESOLVED",
+      );
+      if (unresolved.length > 0) {
+        lines.push("");
+        lines.push("#### 議論を前進させるための確認課題（未解決の定義・前提）");
+        lines.push("");
+        for (const amb of unresolved) {
+          lines.push(
+            `- **\`${amb.id}\` ${amb.term}**（${amb.category}）: ${amb.text}`,
+          );
+        }
+      }
+    }
+
     lines.push("");
-    lines.push("#### 議論の流れと各発言の信頼性");
+    lines.push("#### 議論の流れと各発言の構造・信頼性");
     lines.push("");
     for (const item of items) {
       const sp = item.speech;
       const role = sp.speakerPosition ?? sp.speakerGroup;
       const roleText = role ? `（${role}）` : "";
+      const actLabel = SPEECH_ACT_LABEL[item.speechAct ?? "Claim"] ?? "主張";
+      if (item.notApplicable) {
+        lines.push(
+          `- **#${sp.speechOrder} ${sp.speaker}${roleText}** [${actLabel}] — **[検証対象外]** 実質的な論理主張なし（挨拶・進行等）`,
+        );
+        lines.push(`  - 発言要旨: ${excerptSpeech(sp.speech)}`);
+        continue;
+      }
       if (item.error || !item.report) {
         lines.push(
-          `- **#${sp.speechOrder} ${sp.speaker}${roleText}** — [ERROR] 検証失敗: ${item.error ?? "不明なエラー"}`,
+          `- **#${sp.speechOrder} ${sp.speaker}${roleText}** [${actLabel}] — [ERROR] 検証失敗: ${item.error ?? "不明なエラー"}`,
         );
         continue;
       }
       const meta = RELIABILITY_MAP[item.report.status];
       lines.push(
-        `- **#${sp.speechOrder} ${sp.speaker}${roleText}** — 信頼性: **${meta.stars} ${meta.reliabilityLabel}**（${meta.statusLabel}）`,
+        `- **#${sp.speechOrder} ${sp.speaker}${roleText}** [${actLabel}] — 信頼性: **${meta.stars} ${meta.reliabilityLabel}**（${meta.statusLabel}）`,
       );
       lines.push(`  - 発言要旨: ${excerptSpeech(sp.speech)}`);
       if (item.assertions.length > 0) {
@@ -334,7 +424,37 @@ export function buildDietMarkdownReport(options: {
             .join(" ⇔ ")}`,
         );
       }
-      if (item.report.ambiguities.length > 0) {
+      if (item.structuredAmbiguities && item.structuredAmbiguities.length > 0) {
+        const selfAmbs = item.structuredAmbiguities.filter(
+          (a) => a.role === "INTRODUCED" || a.role === "REFERENCED",
+        );
+        const nonPenaltyAmbs = item.structuredAmbiguities.filter(
+          (a) =>
+            a.role === "CHALLENGED" ||
+            a.role === "EXPLAINED" ||
+            a.role === "RESOLVED",
+        );
+        if (selfAmbs.length > 0) {
+          lines.push(
+            `  - 自己曖昧表現: ${selfAmbs
+              .map(
+                (a) =>
+                  `[${AMBIGUITY_ROLE_LABEL[a.role]}/${a.category}] ${a.term}: ${a.description}${a.evidence ? `（根拠:「${a.evidence}」）` : ""}`,
+              )
+              .join(" / ")}`,
+          );
+        }
+        if (nonPenaltyAmbs.length > 0) {
+          lines.push(
+            `  - 曖昧さの指摘・説明・解消（減点対象外）: ${nonPenaltyAmbs
+              .map(
+                (a) =>
+                  `[${AMBIGUITY_ROLE_LABEL[a.role]}] ${a.term}: ${a.description}${a.evidence ? `（根拠:「${a.evidence}」）` : ""}`,
+              )
+              .join(" / ")}`,
+          );
+        }
+      } else if (item.report.ambiguities.length > 0) {
         lines.push(`  - 曖昧表現: ${item.report.ambiguities.join(" / ")}`);
       }
       if (sp.speechUrl) {
@@ -348,11 +468,13 @@ export function buildDietMarkdownReport(options: {
   // 3. 発言者別 総合信頼性プロファイル
   lines.push("## 3. 発言者別 総合信頼性プロファイル");
   lines.push("");
-  lines.push("| 発言者 | 所属会派 | 発言数 | 信頼性スコア | 高(G) | 中(Y) | 要注意(O) | 低(R) | 曖昧表現数 |");
-  lines.push("| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |");
+  lines.push(
+    "| 発言者 | 所属会派 | 発言数 | 信頼性スコア | 高(G) | 中(Y) | 要注意(O) | 低(R) | 対象外 | 自己曖昧数 | 曖昧指摘数 |",
+  );
+  lines.push("| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
   for (const st of summary.speakerStats) {
     lines.push(
-      `| ${escapeCell(st.speaker)} | ${escapeCell(st.speakerGroup ?? "-")} | ${st.total} | ${scoreToGrade(calcReliabilityScore(st.counts))} | ${st.counts.green} | ${st.counts.yellow} | ${st.counts.orange} | ${st.counts.red} | ${st.ambiguityCount} |`,
+      `| ${escapeCell(st.speaker)} | ${escapeCell(st.speakerGroup ?? "-")} | ${st.total} | ${scoreToGrade(calcReliabilityScore(st.counts))} | ${st.counts.green} | ${st.counts.yellow} | ${st.counts.orange} | ${st.counts.red} | ${st.counts.notApplicable} | ${st.ambiguityCount} | ${st.challengedCount} |`,
     );
   }
 
@@ -360,22 +482,29 @@ export function buildDietMarkdownReport(options: {
   lines.push("");
   lines.push("## 4. 全体統計サマリー");
   lines.push("");
-  lines.push("| 信頼性ランク | 判定ステータス | 件数 | 割合 |");
-  lines.push("| --- | --- | ---: | ---: |");
+  lines.push("| 信頼性ランク | 判定ステータス | 件数 | 全発言比 | 有効検証比 |");
+  lines.push("| --- | --- | ---: | ---: | ---: |");
   lines.push(
-    `| ★★★★ 高（無矛盾・明確） | CONSISTENT (GREEN) | ${counts.green} | ${pct(counts.green, total)} |`,
+    `| ★★★★ 高（無矛盾・明確） | CONSISTENT (GREEN) | ${counts.green} | ${pct(counts.green, total)} | ${pct(counts.green, evaluableTotal)} |`,
   );
   lines.push(
-    `| ★★★☆ 中（曖昧表現あり） | AMBIGUOUS (YELLOW) | ${counts.yellow} | ${pct(counts.yellow, total)} |`,
+    `| ★★★☆ 中（曖昧表現あり） | AMBIGUOUS (YELLOW) | ${counts.yellow} | ${pct(counts.yellow, total)} | ${pct(counts.yellow, evaluableTotal)} |`,
   );
   lines.push(
-    `| ★★☆☆ 要注意（暗黙前提で矛盾） | FORCED (ORANGE) | ${counts.orange} | ${pct(counts.orange, total)} |`,
+    `| ★★☆☆ 要注意（暗黙前提で矛盾） | FORCED (ORANGE) | ${counts.orange} | ${pct(counts.orange, total)} | ${pct(counts.orange, evaluableTotal)} |`,
   );
   lines.push(
-    `| ★☆☆☆ 低（明示的矛盾を検出） | UNSAT (RED) | ${counts.red} | ${pct(counts.red, total)} |`,
+    `| ★☆☆☆ 低（明示的矛盾を検出） | UNSAT (RED) | ${counts.red} | ${pct(counts.red, total)} | ${pct(counts.red, evaluableTotal)} |`,
   );
+  if (counts.notApplicable > 0) {
+    lines.push(
+      `| - 検証対象外（挨拶・進行等） | NOT APPLICABLE | ${counts.notApplicable} | ${pct(counts.notApplicable, total)} | - |`,
+    );
+  }
   if (counts.errors > 0) {
-    lines.push(`| - 判定不能 | ERROR | ${counts.errors} | ${pct(counts.errors, total)} |`);
+    lines.push(
+      `| - 判定不能 | ERROR | ${counts.errors} | ${pct(counts.errors, total)} | - |`,
+    );
   }
 
   lines.push("");
